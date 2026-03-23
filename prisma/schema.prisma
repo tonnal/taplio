@@ -1,0 +1,457 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────
+
+enum Plan {
+  STARTER
+  GROWTH
+  PRO
+}
+
+enum OrgRole {
+  ADMIN
+  WRITER
+  CLIENT
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  TRIALING
+}
+
+enum PostType {
+  TEXT
+  IMAGE
+  VIDEO
+  CAROUSEL
+  POLL
+  DOCUMENT
+}
+
+enum PostStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHED
+  FAILED
+}
+
+enum ContactSource {
+  MANUAL
+  IMPORT
+  LIKER
+  COMMENTER
+}
+
+enum FeedSourceType {
+  LIST
+  KEYWORD
+  NETWORK
+}
+
+enum CommentStatus {
+  DRAFT
+  SENT
+  FAILED
+}
+
+enum DMStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum DMTriggerType {
+  AUTO_DM_LIKER
+  AUTO_DM_COMMENTER
+  BULK
+  MANUAL
+}
+
+enum AIPromptType {
+  POST
+  HOOK
+  IMPROVE
+  REPURPOSE
+  COMMENT
+  IMAGE
+  CAROUSEL
+  CHAT
+}
+
+enum KanbanColumn {
+  IDEAS
+  DRAFTS
+  IN_REVIEW
+  SCHEDULED
+  PUBLISHED
+}
+
+// ─── Users & Auth ────────────────────────────────────────────────────
+
+model User {
+  id                    String   @id @default(cuid())
+  email                 String   @unique
+  name                  String?
+  avatarUrl             String?
+  linkedinAccessToken   String?
+  linkedinRefreshToken  String?
+  linkedinProfileId     String?
+  linkedinProfileUrl    String?
+  timezone              String   @default("UTC")
+  onboardingCompleted   Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  posts                 Post[]
+  postTags              PostTag[]
+  snippets              Snippet[]
+  savedPosts            SavedPost[]
+  collections           Collection[]
+  contacts              Contact[]
+  contactLists          ContactList[]
+  engagementFeeds       EngagementFeed[]
+  comments              Comment[]
+  directMessages        DirectMessage[]
+  profileAnalytics      ProfileAnalytics[]
+  dailyAnalytics        DailyAnalytics[]
+  aiGenerations         AIGeneration[]
+  ownedOrganizations    Organization[]      @relation("OrgOwner")
+  memberships           OrganizationMember[]
+  subscriptions         Subscription[]
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  ownerId   String
+  plan      Plan     @default(STARTER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner         User                 @relation("OrgOwner", fields: [ownerId], references: [id])
+  members       OrganizationMember[]
+  posts         Post[]
+  postTags      PostTag[]
+  subscriptions Subscription[]
+}
+
+model OrganizationMember {
+  id        String   @id @default(cuid())
+  orgId     String
+  userId    String
+  role      OrgRole  @default(WRITER)
+  invitedAt DateTime @default(now())
+  joinedAt  DateTime?
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, userId])
+}
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  userId               String
+  orgId                String?
+  plan                 Plan               @default(STARTER)
+  status               SubscriptionStatus @default(ACTIVE)
+  stripeCustomerId     String?
+  stripeSubscriptionId String?
+  currentPeriodEnd     DateTime?
+  aiCreditsUsed        Int                @default(0)
+  aiCreditsLimit       Int                @default(100)
+  commentCreditsUsed   Int                @default(0)
+  commentCreditsLimit  Int                @default(50)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id])
+  organization Organization? @relation(fields: [orgId], references: [id])
+}
+
+// ─── Content & Posts ─────────────────────────────────────────────────
+
+model Post {
+  id              String       @id @default(cuid())
+  userId          String
+  orgId           String?
+  content         String
+  mediaUrls       Json         @default("[]")
+  postType        PostType     @default(TEXT)
+  status          PostStatus   @default(DRAFT)
+  kanbanColumn    KanbanColumn @default(IDEAS)
+  scheduledAt     DateTime?
+  publishedAt     DateTime?
+  linkedinPostId  String?
+  firstComment    String?
+  pollOptions     Json?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  user            User              @relation(fields: [userId], references: [id])
+  organization    Organization?     @relation(fields: [orgId], references: [id])
+  versions        PostVersion[]
+  carouselSlides  CarouselSlide[]
+  tags            PostTagAssignment[]
+  analytics       PostAnalytics[]
+}
+
+model PostVersion {
+  id        String   @id @default(cuid())
+  postId    String
+  content   String
+  version   Int
+  createdBy String
+  createdAt DateTime @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+}
+
+model CarouselSlide {
+  id              String  @id @default(cuid())
+  postId          String
+  slideNumber     Int
+  title           String
+  body            String
+  backgroundStyle String  @default("{}")
+  imageUrl        String?
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, slideNumber])
+}
+
+model PostTag {
+  id    String @id @default(cuid())
+  name  String
+  color String @default("#0A66C2")
+  userId String
+  orgId  String?
+
+  user         User                @relation(fields: [userId], references: [id])
+  organization Organization?       @relation(fields: [orgId], references: [id])
+  assignments  PostTagAssignment[]
+
+  @@unique([userId, name])
+}
+
+model PostTagAssignment {
+  id     String @id @default(cuid())
+  postId String
+  tagId  String
+
+  post Post    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag  PostTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, tagId])
+}
+
+model Snippet {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  content   String
+  category  String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+// ─── Inspiration & Viral Posts ───────────────────────────────────────
+
+model ViralPost {
+  id                      String   @id @default(cuid())
+  linkedinAuthorName      String
+  linkedinAuthorHeadline  String?
+  linkedinAuthorAvatarUrl String?
+  content                 String
+  likes                   Int      @default(0)
+  comments                Int      @default(0)
+  reposts                 Int      @default(0)
+  impressions             Int      @default(0)
+  postedAt                DateTime?
+  niche                   String?
+  language                String   @default("en")
+  hookType                String?
+  format                  String?
+  scrapedAt               DateTime @default(now())
+
+  savedBy SavedPost[]
+}
+
+model SavedPost {
+  id           String   @id @default(cuid())
+  userId       String
+  viralPostId  String
+  collectionId String?
+  note         String?
+  savedAt      DateTime @default(now())
+
+  user       User        @relation(fields: [userId], references: [id])
+  viralPost  ViralPost   @relation(fields: [viralPostId], references: [id])
+  collection Collection? @relation(fields: [collectionId], references: [id])
+
+  @@unique([userId, viralPostId])
+}
+
+model Collection {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+
+  user       User        @relation(fields: [userId], references: [id])
+  savedPosts SavedPost[]
+}
+
+// ─── Engagement & Contacts ───────────────────────────────────────────
+
+model Contact {
+  id                String        @id @default(cuid())
+  userId            String
+  linkedinProfileUrl String?
+  name              String
+  headline          String?
+  avatarUrl         String?
+  company           String?
+  location          String?
+  source            ContactSource @default(MANUAL)
+  createdAt         DateTime      @default(now())
+
+  user           User                @relation(fields: [userId], references: [id])
+  listMemberships ContactListMember[]
+  directMessages DirectMessage[]
+}
+
+model ContactList {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  description String?
+  isDynamic   Boolean  @default(false)
+  dynamicRule Json?
+  createdAt   DateTime @default(now())
+
+  user    User                @relation(fields: [userId], references: [id])
+  members ContactListMember[]
+}
+
+model ContactListMember {
+  id            String   @id @default(cuid())
+  contactListId String
+  contactId     String
+  addedAt       DateTime @default(now())
+
+  contactList ContactList @relation(fields: [contactListId], references: [id], onDelete: Cascade)
+  contact     Contact     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([contactListId, contactId])
+}
+
+model EngagementFeed {
+  id           String         @id @default(cuid())
+  userId       String
+  name         String
+  sourceType   FeedSourceType
+  sourceConfig Json           @default("{}")
+  createdAt    DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model Comment {
+  id            String        @id @default(cuid())
+  userId        String
+  targetPostUrl String
+  content       String
+  status        CommentStatus @default(DRAFT)
+  sentAt        DateTime?
+  aiGenerated   Boolean       @default(false)
+  createdAt     DateTime      @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model DirectMessage {
+  id          String        @id @default(cuid())
+  userId      String
+  contactId   String
+  content     String
+  status      DMStatus      @default(PENDING)
+  triggerType DMTriggerType @default(MANUAL)
+  sentAt      DateTime?
+
+  user    User    @relation(fields: [userId], references: [id])
+  contact Contact @relation(fields: [contactId], references: [id])
+}
+
+// ─── Analytics ───────────────────────────────────────────────────────
+
+model PostAnalytics {
+  id             String   @id @default(cuid())
+  postId         String
+  impressions    Int      @default(0)
+  likes          Int      @default(0)
+  comments       Int      @default(0)
+  reposts        Int      @default(0)
+  clicks         Int      @default(0)
+  profileViews   Int      @default(0)
+  engagementRate Float    @default(0)
+  snapshotDate   DateTime @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+}
+
+model ProfileAnalytics {
+  id                String   @id @default(cuid())
+  userId            String
+  followers         Int      @default(0)
+  connections       Int      @default(0)
+  profileViews      Int      @default(0)
+  searchAppearances Int      @default(0)
+  snapshotDate      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model DailyAnalytics {
+  id               String   @id @default(cuid())
+  userId           String
+  date             DateTime
+  totalImpressions Int      @default(0)
+  totalLikes       Int      @default(0)
+  totalComments    Int      @default(0)
+  totalReposts     Int      @default(0)
+  followerChange   Int      @default(0)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, date])
+}
+
+// ─── AI & Credits ────────────────────────────────────────────────────
+
+model AIGeneration {
+  id         String       @id @default(cuid())
+  userId     String
+  promptType AIPromptType
+  inputText  String
+  outputText String
+  model      String       @default("claude-sonnet-4-20250514")
+  tokensUsed Int          @default(0)
+  createdAt  DateTime     @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
